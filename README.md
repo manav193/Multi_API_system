@@ -1,20 +1,41 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Multi API System
 
-# Run and deploy your AI Studio app
+An experimental AI workspace for routing requests across multiple model providers from a single interface.
 
-This contains everything you need to run your app locally.
+## Purpose
 
-View your app in AI Studio: https://ai.studio/apps/4e214b23-afb0-4234-a5a8-f6acfd39f021
+The project explores a unified client experience for provider selection, response handling, and future failover workflows. It began as a Google AI Studio prototype and is retained as an earlier architecture experiment alongside the newer FATE-AI project.
 
-## Run Locally
+## Local development
 
-**Prerequisites:**  Node.js
+### Prerequisites
 
+- Node.js
+- A valid Gemini API key for features that call Google AI services
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+git clone https://github.com/manav193/Multi_API_system.git
+cd Multi_API_system
+npm install
+```
+
+Create `.env.local` and configure the environment variables expected by the application. Never commit real API keys.
+
+```bash
+npm run dev
+```
+
+## Security notes
+
+- Keep provider credentials outside browser-delivered source whenever possible.
+- Do not commit `.env` or `.env.local` files.
+- Treat browser-stored keys as user-controlled development credentials, not production secret storage.
+- Review provider terms and rate limits before enabling public access.
+
+## Project status
+
+This repository represents an earlier multi-provider prototype. For the actively developed provider-routing workspace, see [FATE-AI](https://github.com/manav193/FATE-AI).
+
+## Author
+
+Created by [Manav Agarwal](https://github.com/manav193).
