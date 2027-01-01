@@ -13,7 +13,7 @@ export interface RotationLog {
 
 export interface APIKey {
   id: string;
-  key: string;
+  key?: string;
   label: string;
   status: "Active" | "Ready" | "Rate Limited (429)" | "Invalid Key (403)" | "Failed";
   requestCount: number;

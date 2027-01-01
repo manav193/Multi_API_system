@@ -6,7 +6,7 @@ import { SERVER_ONLY_CANARY } from "./canary.js";
 // Load environment configuration
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
 
 // Reference the canary to ensure esbuild does not tree-shake it
