@@ -38,7 +38,7 @@ export const ChatSchema = z.object({
   messages: z.array(ChatMessageSchema).max(100, "History cannot exceed 100 messages"),
   model: z.enum(["gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite"]).optional(),
   credentials: CredentialSelectionSchema,
-  systemInstruction: z.string().max(5000, "System instruction is too long").optional(),
+  systemInstruction: z.string().max(100000, "System instruction is too long").optional(),
   temperature: z.number().min(0.0).max(2.0, "Temperature must be between 0.0 and 2.0").optional(),
   responseMimeType: z.string().optional(),
   responseSchema: z.any().optional(),
@@ -46,7 +46,7 @@ export const ChatSchema = z.object({
 
 export const GenerateImageSchema = z.object({
   prompt: z.string().min(1, "Prompt is required").max(2000, "Prompt is too long"),
-  model: z.enum(["imagen-3.0-generate-002", "gemini-3.1-flash-image", "imagen-3"]).optional(),
+  model: z.enum(["imagen-3.0-generate-002", "gemini-3.1-flash-image", "gemini-3-pro-image", "imagen-3"]).optional(),
   credentials: CredentialSelectionSchema,
   imageSize: z.enum(["1K", "2K", "4K", "512px"]).optional(),
   aspectRatio: z.enum(["1:1", "3:4", "4:3", "9:16", "16:9"]).optional(),

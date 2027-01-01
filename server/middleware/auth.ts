@@ -21,6 +21,9 @@ export function getAllowedOrigins(): string[] {
 
   if (!isProd) {
     origins.push("http://localhost:3000");
+    if (process.env.PORT && process.env.PORT !== "3000") {
+      origins.push(`http://localhost:${process.env.PORT}`);
+    }
   }
 
   const parsed: string[] = [];
@@ -132,8 +135,10 @@ export function getSessionStore(): InMemorySessionStore {
 // Helper to compare tokens in constant time to prevent timing attacks
 export function constantTimeCompare(a: string, b: string): boolean {
   if (typeof a !== "string" || typeof b !== "string") return false;
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 // CORS Middleware with credentials and explicit allowed origin (no wildcard)

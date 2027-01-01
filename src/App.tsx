@@ -227,6 +227,24 @@ if (btnEl && counterEl) {
   }
 ];
 
+function readStorageJson<T>(key: string, fallback: T): T {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? (JSON.parse(saved) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export default function App() {
   // Tabs & Layout States
   const [activeTab, setActiveTab] = useState<"agent" | "images" | "diagnostics">("agent");
@@ -242,10 +260,9 @@ export default function App() {
   const [csrfToken, setCsrfToken] = useState<string>("");
 
   // Workspace Files
-  const [files, setFiles] = useState<VirtualFile[]>(() => {
-    const saved = localStorage.getItem("aegis_workspace_files");
-    return saved ? JSON.parse(saved) : DEFAULT_WORKSPACE;
-  });
+  const [files, setFiles] = useState<VirtualFile[]>(() =>
+    readStorageJson<VirtualFile[]>("aegis_workspace_files", DEFAULT_WORKSPACE)
+  );
   const [selectedFilePath, setSelectedFilePath] = useState<string>("index.html");
   const [editorContent, setEditorContent] = useState<string>("");
   const [isEditorDirty, setIsEditorDirty] = useState<boolean>(false);
@@ -253,9 +270,8 @@ export default function App() {
   const [showNewFileInput, setShowNewFileInput] = useState<boolean>(false);
 
   // Chat & Agent States
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    const saved = localStorage.getItem("aegis_chat_history");
-    return saved ? JSON.parse(saved) : [
+  const [messages, setMessages] = useState<ChatMessage[]>(() =>
+    readStorageJson<ChatMessage[]>("aegis_chat_history", [
       {
         id: "welcome",
         role: "model",
@@ -263,8 +279,8 @@ export default function App() {
         timestamp: new Date().toLocaleTimeString(),
         modelUsed: "gemini-3.5-flash"
       }
-    ];
-  });
+    ])
+  );
   const [userInput, setUserInput] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
@@ -273,10 +289,9 @@ export default function App() {
   const [imageSize, setImageSize] = useState<"1K" | "2K" | "4K">("1K");
   const [imageAspect, setImageAspect] = useState<"1:1" | "16:9" | "9:16" | "4:3" | "3:4">("1:1");
   const [imageModel, setImageModel] = useState<string>("gemini-3.1-flash-image"); // standard high quality
-  const [generatedImages, setGeneratedImages] = useState<GeneratedImage[]>(() => {
-    const saved = localStorage.getItem("aegis_generated_images");
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [generatedImages, setGeneratedImages] = useState<GeneratedImage[]>(() =>
+    readStorageJson<GeneratedImage[]>("aegis_generated_images", [])
+  );
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
 
   // Rotation Logs & Diagnostics
@@ -297,6 +312,7 @@ export default function App() {
   const logsEndRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
+  const sandboxBlobUrlRef = useRef<string | null>(null);
 
   // Fetch initial Server Key existence & set up Key Pool
   useEffect(() => {
@@ -315,8 +331,7 @@ export default function App() {
         const systemStatus = await systemStatusResponse.json();
 
         // 3. Migrate legacy keys from localStorage if they exist
-        const legacyKeysStr = localStorage.getItem("aegis_custom_keys");
-        const legacyKeys: any[] = legacyKeysStr ? JSON.parse(legacyKeysStr) : [];
+        const legacyKeys: any[] = readStorageJson<any[]>("aegis_custom_keys", []);
 
         const pool: APIKey[] = [];
 
@@ -522,9 +537,13 @@ export default function App() {
         }
       });
 
-      // Create Blob URL for combined HTML
+      // Create Blob URL for combined HTML and revoke previous one to avoid leaking memory
+      if (sandboxBlobUrlRef.current) {
+        URL.revokeObjectURL(sandboxBlobUrlRef.current);
+      }
       const blob = new Blob([combinedHTML], { type: "text/html" });
       const blobUrl = URL.createObjectURL(blob);
+      sandboxBlobUrlRef.current = blobUrl;
       setSandboxSrc(blobUrl);
       setSandboxConsole((prev) => [...prev, "🚀 Sandbox compiled and running in live sandbox iframe!"]);
     } catch (err: any) {
@@ -532,6 +551,14 @@ export default function App() {
       setIsSandboxRunning(false);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (sandboxBlobUrlRef.current) {
+        URL.revokeObjectURL(sandboxBlobUrlRef.current);
+      }
+    };
+  }, []);
 
   // Compile sandbox automatically on file changes when workspace runs
   useEffect(() => {
@@ -761,10 +788,10 @@ export default function App() {
       };
     }
 
-    // Build standard message payload in Gemini history format
+    // Build standard message payload matching shared ChatMessageSchema
     const formattedHistory = messages.concat(userMsg).map((m) => ({
       role: m.role,
-      parts: [{ text: m.content }]
+      content: m.content
     }));
 
     // Generate System instruction merged with current role instructions
@@ -823,17 +850,19 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
       if (data.logs) {
         processServerRotationLogs(data.logs, data.keyStatuses);
       }
+      let resolvedFullIdx = -1;
       if (typeof data.finalActiveKeyIndex === "number") {
         if (credentials.mode === "system") {
-          const sysIdx = apiKeys.findIndex((k) => k.isSystemDefault);
-          if (sysIdx >= 0) setActiveKeyIndex(sysIdx);
+          resolvedFullIdx = apiKeys.findIndex((k) => k.isSystemDefault);
         } else {
           const customKeys = apiKeys.filter((k) => !k.isSystemDefault);
           const selectedCustomKey = customKeys[data.finalActiveKeyIndex];
           if (selectedCustomKey) {
-            const fullIdx = apiKeys.findIndex((k) => k.id === selectedCustomKey.id);
-            if (fullIdx >= 0) setActiveKeyIndex(fullIdx);
+            resolvedFullIdx = apiKeys.findIndex((k) => k.id === selectedCustomKey.id);
           }
+        }
+        if (resolvedFullIdx >= 0) {
+          setActiveKeyIndex(resolvedFullIdx);
         }
       }
 
@@ -869,9 +898,11 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
       setDiagnosticsStats((prev) => ({ ...prev, successfulRequests: prev.successfulRequests + 1 }));
 
       // Add to key request counter
-      setApiKeys((prevKeys) =>
-        prevKeys.map((k, idx) => (idx === data.finalActiveKeyIndex ? { ...k, requestCount: k.requestCount + 1 } : k))
-      );
+      if (resolvedFullIdx >= 0) {
+        setApiKeys((prevKeys) =>
+          prevKeys.map((k, idx) => (idx === resolvedFullIdx ? { ...k, requestCount: k.requestCount + 1 } : k))
+        );
+      }
 
       // Append model message
       const botMsg: ChatMessage = {
@@ -1007,17 +1038,19 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
       if (data.logs) {
         processServerRotationLogs(data.logs, data.keyStatuses);
       }
+      let resolvedFullIdx = -1;
       if (typeof data.finalActiveKeyIndex === "number") {
         if (credentials.mode === "system") {
-          const sysIdx = apiKeys.findIndex((k) => k.isSystemDefault);
-          if (sysIdx >= 0) setActiveKeyIndex(sysIdx);
+          resolvedFullIdx = apiKeys.findIndex((k) => k.isSystemDefault);
         } else {
           const customKeys = apiKeys.filter((k) => !k.isSystemDefault);
           const selectedCustomKey = customKeys[data.finalActiveKeyIndex];
           if (selectedCustomKey) {
-            const fullIdx = apiKeys.findIndex((k) => k.id === selectedCustomKey.id);
-            if (fullIdx >= 0) setActiveKeyIndex(fullIdx);
+            resolvedFullIdx = apiKeys.findIndex((k) => k.id === selectedCustomKey.id);
           }
+        }
+        if (resolvedFullIdx >= 0) {
+          setActiveKeyIndex(resolvedFullIdx);
         }
       }
 
@@ -1035,6 +1068,11 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
       setImagePrompt("");
       addSystemLog(`Successfully generated visual asset image!`, "success");
       setDiagnosticsStats((prev) => ({ ...prev, successfulRequests: prev.successfulRequests + 1 }));
+      if (resolvedFullIdx >= 0) {
+        setApiKeys((prevKeys) =>
+          prevKeys.map((k, idx) => (idx === resolvedFullIdx ? { ...k, requestCount: k.requestCount + 1 } : k))
+        );
+      }
     } catch (err: any) {
       addSystemLog(`Image generation failed: ${err.message}`, "error");
       setDiagnosticsStats((prev) => ({ ...prev, failedRequests: prev.failedRequests + 1 }));
@@ -1045,12 +1083,13 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
 
   // Insert Generated Image into Sandbox HTML workspace
   const handleInsertImageToWorkspace = (img: GeneratedImage) => {
+    const safePrompt = escapeHtml(img.prompt);
     setFiles((prevFiles) => {
       return prevFiles.map((f) => {
         if (f.path === "index.html") {
           // Find end of card or body and inject image before it
           let updatedContent = f.content;
-          const imageTag = `\n    <!-- Auto-Injected Visual Asset -->\n    <div class="mt-4 overflow-hidden rounded-xl border border-slate-800 shadow-lg group relative">\n      <img src="${img.imageUrl}" alt="${img.prompt}" class="w-full aspect-[${img.aspectRatio.replace(":", "/")}] object-cover transition duration-300 group-hover:scale-105" />\n      <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-2 text-center text-xs text-slate-300 backdrop-blur-xs opacity-0 group-hover:opacity-100 transition-opacity">\n        ${img.prompt}\n      </div>\n    </div>\n`;
+          const imageTag = `\n    <!-- Auto-Injected Visual Asset -->\n    <div class="mt-4 overflow-hidden rounded-xl border border-slate-800 shadow-lg group relative">\n      <img src="${img.imageUrl}" alt="${safePrompt}" class="w-full aspect-[${img.aspectRatio.replace(":", "/")}] object-cover transition duration-300 group-hover:scale-105" />\n      <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-2 text-center text-xs text-slate-300 backdrop-blur-xs opacity-0 group-hover:opacity-100 transition-opacity">\n        ${safePrompt}\n      </div>\n    </div>\n`;
           
           if (updatedContent.includes("</div>\n\n  <script")) {
             updatedContent = updatedContent.replace("</div>\n\n  <script", `${imageTag}</div>\n\n  <script`);
@@ -1203,7 +1242,8 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                   return (
                     <div
                       key={k.id}
-                      className={`p-2 rounded border transition-all duration-200 text-xs flex flex-col gap-1.5 ${
+                      onClick={() => setActiveKeyIndex(index)}
+                      className={`p-2 rounded border transition-all duration-200 text-xs flex flex-col gap-1.5 cursor-pointer ${
                         isActive
                           ? "bg-[#1A1A1C] border-emerald-500/30 ring-1 ring-emerald-500/20"
                           : "bg-[#1A1A1C] border-[#2D2D2D] hover:border-slate-700"
@@ -1226,7 +1266,10 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                         </div>
                         <div className="flex items-center gap-1">
                           <button
-                            onClick={() => handleValidateKey(k.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleValidateKey(k.id);
+                            }}
                             disabled={validatingKeyId === k.id}
                             className="p-1 hover:bg-[#2D2D2D] rounded text-slate-400 hover:text-white transition-colors"
                             title="Test connection"
@@ -1235,7 +1278,10 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                           </button>
                           {!k.isSystemDefault && (
                             <button
-                              onClick={() => handleDeleteKey(k.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteKey(k.id);
+                              }}
                               className="p-1 hover:bg-rose-950/30 rounded text-slate-500 hover:text-rose-400 transition-colors"
                               title="Delete key"
                             >
@@ -1296,7 +1342,7 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                 className="w-full bg-[#0A0A0B] border border-[#2D2D2D] rounded px-2 py-1 text-[11px] text-slate-200 placeholder-slate-600 focus:outline-hidden focus:border-slate-500 font-mono transition-colors"
               />
               <p className="text-[9px] text-slate-500 leading-normal font-mono">
-                Stored locally inside your browser cache.
+                Stored in your server-side session (cleared on logout/expiry).
               </p>
             </div>
           </div>
@@ -1609,7 +1655,7 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                         return (
                           <div
                             key={file.path}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-mono font-bold transition-all border-b-2 cursor-pointer ${
+                            className={`group flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-mono font-bold transition-all border-b-2 cursor-pointer ${
                               isSelected
                                 ? "border-emerald-500 text-white bg-[#0A0A0B]"
                                 : "border-transparent text-slate-500 hover:text-slate-300"

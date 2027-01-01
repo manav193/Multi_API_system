@@ -24,6 +24,7 @@ export class GeminiProvider implements AIProvider {
     { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash Lite" },
     { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro Preview" },
     { id: "gemini-3.1-flash-image", name: "Gemini 3.1 Flash Image" },
+    { id: "gemini-3-pro-image", name: "Gemini 3 Pro Image" },
   ];
 
   private getClient(apiKey: string, signal?: AbortSignal): GoogleGenAI {

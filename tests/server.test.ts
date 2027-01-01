@@ -657,4 +657,104 @@ describe("Aegis Resilient Full-Stack API Suite", () => {
       }
     });
   });
+
+  describe("14. Regression Tests (CSRF UTF-8, API 404, Schema Parity)", () => {
+    it("should return 403 (not 500) when X-CSRF-Token has same character length but different UTF-8 byte length", async () => {
+      const session = getSessionStore().createSession("10.0.0.1");
+      const cookie = `sessionId=${session.sessionId}`;
+      // Same JS string length as csrfToken, but multi-byte UTF-8 character makes Buffer length differ
+      const multiByteToken = "é" + "a".repeat(session.csrfToken.length - 1);
+
+      try {
+        await request(app)
+          .post("/api/session/logout")
+          .set("Origin", "https://trusted.com")
+          .set("Cookie", cookie)
+          .set("X-CSRF-Token", multiByteToken)
+          .expect(403);
+      } finally {
+        getSessionStore().deleteSession(session.sessionId);
+      }
+    });
+
+    it("should return 404 JSON for unmatched /api/* routes", async () => {
+      const res = await request(app)
+        .get("/api/does-not-exist")
+        .expect(404);
+
+      expect(res.body).toHaveProperty("error");
+      expect(res.headers["content-type"]).toContain("application/json");
+    });
+
+    it("should accept gemini-3-pro-image in /api/generate-image", async () => {
+      const session = getSessionStore().createSession("10.0.0.2");
+      const cookie = `sessionId=${session.sessionId}`;
+      const csrf = session.csrfToken;
+
+      const mockImageProvider: AIProvider = {
+        id: "gemini",
+        name: "Google Gemini",
+        capabilities: { chat: false, imageGeneration: true, streaming: false },
+        models: [{ id: "gemini-3-pro-image", name: "Gemini 3 Pro Image" }],
+        generateImage: async () => ({ imageUrl: "data:image/png;base64,mocked-pro" }),
+      };
+      vi.spyOn(providerRegistry, "get").mockReturnValue(mockImageProvider);
+
+      try {
+        const res = await request(app)
+          .post("/api/generate-image")
+          .set("Origin", "https://trusted.com")
+          .set("Cookie", cookie)
+          .set("X-CSRF-Token", csrf)
+          .send({
+            prompt: "a futuristic terminal icon",
+            model: "gemini-3-pro-image",
+            imageSize: "1K",
+            aspectRatio: "1:1",
+            credentials: { mode: "system" },
+          })
+          .expect(200);
+
+        expect(res.body.imageUrl).toBe("data:image/png;base64,mocked-pro");
+      } finally {
+        getSessionStore().deleteSession(session.sessionId);
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("should accept workspace-sized systemInstruction (>5000 chars) in /api/chat", async () => {
+      const session = getSessionStore().createSession("10.0.0.3");
+      const cookie = `sessionId=${session.sessionId}`;
+      const csrf = session.csrfToken;
+
+      const mockChatProvider: AIProvider = {
+        id: "gemini",
+        name: "Google Gemini",
+        capabilities: { chat: true, imageGeneration: false, streaming: false },
+        models: [{ id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" }],
+        chat: async () => ({ text: JSON.stringify({ message: "ok", fileUpdates: [] }) }),
+      };
+      vi.spyOn(providerRegistry, "get").mockReturnValue(mockChatProvider);
+
+      try {
+        const res = await request(app)
+          .post("/api/chat")
+          .set("Origin", "https://trusted.com")
+          .set("Cookie", cookie)
+          .set("X-CSRF-Token", csrf)
+          .send({
+            messages: [{ role: "user", content: "Update index.html" }],
+            model: "gemini-3.5-flash",
+            systemInstruction: "x".repeat(8000),
+            credentials: { mode: "system" },
+          })
+          .expect(200);
+
+        expect(res.body).toHaveProperty("text");
+      } finally {
+        getSessionStore().deleteSession(session.sessionId);
+        vi.restoreAllMocks();
+      }
+    });
+  });
 });

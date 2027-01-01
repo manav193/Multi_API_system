@@ -78,6 +78,9 @@ export async function createApp() {
   app.use("/api/session", sessionRouter);
   app.use("/api/session/keys", requireSession, keysRouter);
   app.use("/api", aiRouter); // Maps /api/chat, /api/generate-image, /api/validate-key, /api/system-key-status
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not Found: API endpoint does not exist." });
+  });
 
   // 7. Static Asset / Vite development middleware loading
   if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
