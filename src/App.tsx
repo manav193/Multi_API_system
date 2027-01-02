@@ -35,9 +35,12 @@ import {
   Clock,
   Activity,
   Sliders,
-  X
+  X,
+  Download,
+  RotateCcw
 } from "lucide-react";
 import { VirtualFile, RotationLog, APIKey, ChatMessage, GeneratedImage, ModelType, AgentRole } from "./types";
+import { compileWorkspaceHtml } from "./utils/workspace";
 
 // Standard Agent Roles with specific system prompts and suggestions
 const AGENT_ROLES: AgentRole[] = [
@@ -457,85 +460,9 @@ export default function App() {
   const runSandbox = () => {
     setIsSandboxRunning(true);
     setSandboxConsole(["Building sandbox bundles...", "Compiling local file resources..."]);
-    
-    const indexFile = files.find((f) => f.path === "index.html");
-    if (!indexFile) {
-      setSandboxConsole((prev) => [...prev, "❌ Error: index.html was not found inside the workspace!"]);
-      setIsSandboxRunning(false);
-      return;
-    }
 
     try {
-      let combinedHTML = indexFile.content;
-
-      // Inline styles
-      files.forEach((file) => {
-        if (file.path.endsWith(".css")) {
-          const styleTag = `<style id="aegis-inlined-${file.path}">\n${file.content}\n</style>`;
-          // Replace link tags targeting this file or append to head
-          const linkRegex = new RegExp(`<link[^>]*href=["']${file.path}["'][^>]*>`, "gi");
-          if (linkRegex.test(combinedHTML)) {
-            combinedHTML = combinedHTML.replace(linkRegex, styleTag);
-          } else {
-            combinedHTML = combinedHTML.replace("</head>", `${styleTag}\n</head>`);
-          }
-        }
-      });
-
-      // Inline scripts & Inject Visual Console Interceptor
-      const consoleInterceptorScript = `
-        <script id="aegis-console-interceptor">
-          (function() {
-            const originalLog = console.log;
-            const originalError = console.error;
-            const originalWarn = console.warn;
-
-            function sendToParent(type, args) {
-              window.parent.postMessage({
-                source: "aegis-sandbox-log",
-                type: type,
-                message: args.map(arg => {
-                  if (typeof arg === "object") {
-                    try { return JSON.stringify(arg); } catch(e) { return String(arg); }
-                  }
-                  return String(arg);
-                }).join(" ")
-              }, "*");
-            }
-
-            console.log = function(...args) {
-              originalLog.apply(console, args);
-              sendToParent("info", args);
-            };
-            console.error = function(...args) {
-              originalError.apply(console, args);
-              sendToParent("error", args);
-            };
-            console.warn = function(...args) {
-              originalWarn.apply(console, args);
-              sendToParent("warn", args);
-            };
-
-            window.addEventListener("error", function(e) {
-              sendToParent("error", [e.message + " at " + e.filename + ":" + e.lineno]);
-            });
-          })();
-        </script>
-      `;
-
-      combinedHTML = combinedHTML.replace("<head>", `<head>\n${consoleInterceptorScript}`);
-
-      files.forEach((file) => {
-        if (file.path.endsWith(".js") && file.path !== "index.html") {
-          const scriptTag = `<script id="aegis-inlined-${file.path}">\n${file.content}\n</script>`;
-          const scriptRegex = new RegExp(`<script[^>]*src=["']${file.path}["'][^>]*>\\s*</script>|<script[^>]*src=["']${file.path}["'][^>]*>`, "gi");
-          if (scriptRegex.test(combinedHTML)) {
-            combinedHTML = combinedHTML.replace(scriptRegex, scriptTag);
-          } else {
-            combinedHTML = combinedHTML.replace("</body>", `${scriptTag}\n</body>`);
-          }
-        }
-      });
+      const combinedHTML = compileWorkspaceHtml(files, { injectConsoleInterceptor: true });
 
       // Create Blob URL for combined HTML and revoke previous one to avoid leaking memory
       if (sandboxBlobUrlRef.current) {
@@ -547,7 +474,8 @@ export default function App() {
       setSandboxSrc(blobUrl);
       setSandboxConsole((prev) => [...prev, "🚀 Sandbox compiled and running in live sandbox iframe!"]);
     } catch (err: any) {
-      setSandboxConsole((prev) => [...prev, `❌ Compilation Error: ${err.message}`]);
+      const message = err?.message || "Unknown compilation error";
+      setSandboxConsole((prev) => [...prev, `❌ ${message.includes("index.html") ? "Error: " + message : "Compilation Error: " + message}`]);
       setIsSandboxRunning(false);
     }
   };
@@ -1159,6 +1087,37 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
     addSystemLog(`Deleted file: ${path}`);
   };
 
+  const handleExportWorkspace = () => {
+    try {
+      const filesToExport = isEditorDirty
+        ? files.map((f) => (f.path === selectedFilePath ? { ...f, content: editorContent } : f))
+        : files;
+      const compiledHtml = compileWorkspaceHtml(filesToExport, { injectConsoleInterceptor: false });
+      const blob = new Blob([compiledHtml], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "aegis-workspace.html";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      addSystemLog("Exported standalone workspace bundle: aegis-workspace.html", "success");
+    } catch (err: any) {
+      addSystemLog(`Workspace export failed: ${err?.message || "Unknown error"}`, "error");
+    }
+  };
+
+  const handleResetWorkspace = () => {
+    if (!confirm("Reset workspace files to the default starter template? Any custom files or edits will be lost.")) {
+      return;
+    }
+    setFiles(DEFAULT_WORKSPACE);
+    setSelectedFilePath("index.html");
+    setIsEditorDirty(false);
+    addSystemLog("Workspace reset to default template.", "info");
+  };
+
   // Key stats helpers
   const getKeysActiveStats = () => {
     const ready = apiKeys.filter((k) => k.status === "Ready" || k.status === "Active").length;
@@ -1613,13 +1572,32 @@ ${files.map((f) => `--- FILE: ${f.path} ---\n${f.content}\n`).join("\n")}
                         <Folder className="w-3.5 h-3.5 text-emerald-400" />
                         <span className="text-[10px] font-bold font-mono text-slate-400 uppercase tracking-widest">WORKSPACE_FILES</span>
                       </div>
-                      <button
-                        onClick={() => setShowNewFileInput(!showNewFileInput)}
-                        className="p-1 hover:bg-[#2D2D2D] rounded text-slate-400 hover:text-white transition-all cursor-pointer"
-                        title="New File"
-                      >
-                        <PlusCircle className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={handleExportWorkspace}
+                          className="p-1 hover:bg-[#2D2D2D] rounded text-slate-400 hover:text-emerald-400 transition-all cursor-pointer"
+                          title="Export Standalone HTML"
+                          aria-label="Export Standalone HTML"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={handleResetWorkspace}
+                          className="p-1 hover:bg-[#2D2D2D] rounded text-slate-400 hover:text-amber-400 transition-all cursor-pointer"
+                          title="Reset Workspace to Default"
+                          aria-label="Reset Workspace to Default"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setShowNewFileInput(!showNewFileInput)}
+                          className="p-1 hover:bg-[#2D2D2D] rounded text-slate-400 hover:text-white transition-all cursor-pointer"
+                          title="New File"
+                          aria-label="New File"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     {/* File creation input dialog */}
